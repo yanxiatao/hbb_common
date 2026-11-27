@@ -1102,6 +1102,24 @@ impl WebRTCStream {
         Some(remote.split_whitespace().nth(3)?.matches(':').count() > 1)
     }
 
+    /// Numeric addresses of the selected pair and whether both are host candidates.
+    pub async fn selected_candidate_addresses(&self) -> Option<(IpAddr, IpAddr, bool)> {
+        fn address(side: &str) -> Option<(IpAddr, bool)> {
+            let mut fields = side.split_whitespace().skip(2);
+            let is_host = fields.next()? == "host";
+            // The pinned webrtc version formats IPv6 as address:port without brackets.
+            let (ip, _) = fields.next()?.rsplit_once(':')?;
+            Some((ip.parse().ok()?, is_host))
+        }
+        let pair = self.pc.sctp().transport().ice_transport()
+            .get_selected_candidate_pair().await?;
+        let pair = pair.to_string();
+        let (local, remote) = pair.split_once(" <-> ")?;
+        let (local, local_host) = address(local)?;
+        let (remote, remote_host) = address(remote)?;
+        Some((local, remote, local_host && remote_host))
+    }
+
     #[inline]
     pub fn take_local_ice_rx(&self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.local_ice_rx.lock().ok().and_then(|mut rx| rx.take())
@@ -2466,6 +2484,9 @@ IHR5cCBzcmZseCByYWRkciAwLjAuMC4wIHJwb3J0IDY0MDA4XHJcbmE9ZW5kLW9mLWNhbmRpZGF0ZXNc
 
             // Host-candidate loopback is direct, never TURN-relayed.
             assert_eq!(offerer.is_relayed().await, Some(false));
+            let (local, remote, host_pair) = offerer.selected_candidate_addresses().await.unwrap();
+            assert!(host_pair);
+            assert_eq!(answerer.selected_candidate_addresses().await, Some((remote, local, true)));
 
             // Small message.
             offerer.send_raw(b"hello".to_vec()).await.unwrap();

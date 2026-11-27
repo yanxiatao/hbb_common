@@ -2492,7 +2492,7 @@ impl UserDefaultConfig {
             keys::OPTION_EDGE_SCROLL_EDGE_THICKNESS => self.get_num_string(key, 100, 20, 150),
             keys::OPTION_TRACKPAD_SPEED => self.get_num_string(key, 100, 10, 1000),
             _ => self
-                .get_after(key)
+                .get_configured(key)
                 .map(|v| v.to_string())
                 .unwrap_or_default(),
         }
@@ -2520,7 +2520,7 @@ impl UserDefaultConfig {
 
     #[inline]
     fn get_string(&self, key: &str, default: &str, others: Vec<&str>) -> String {
-        match self.get_after(key) {
+        match self.get_configured(key) {
             Some(option) => {
                 if others.contains(&option.as_str()) {
                     option.to_owned()
@@ -2537,7 +2537,7 @@ impl UserDefaultConfig {
     where
         T: ToString + std::str::FromStr + std::cmp::PartialOrd + std::marker::Copy,
     {
-        match self.get_after(key) {
+        match self.get_configured(key) {
             Some(option) => {
                 let v: T = option.parse().unwrap_or(default);
                 if v >= min && v <= max {
@@ -2550,7 +2550,8 @@ impl UserDefaultConfig {
         }
     }
 
-    fn get_after(&self, k: &str) -> Option<String> {
+    /// The administrator or user setting before applying the built-in default.
+    pub fn get_configured(&self, k: &str) -> Option<String> {
         get_or(
             &OVERWRITE_DISPLAY_SETTINGS,
             &self.options,
