@@ -26,7 +26,7 @@ use std::time::Duration;
 use webrtc::api::setting_engine::SettingEngine;
 use webrtc::api::APIBuilder;
 use webrtc::data::data_channel::DataChannel as DetachedDataChannel;
-use webrtc::data_channel::RTCDataChannel;
+use webrtc::data_channel::{data_channel_init::RTCDataChannelInit, RTCDataChannel};
 use webrtc::ice::mdns::MulticastDnsMode;
 use webrtc::ice_transport::ice_candidate::RTCIceCandidateInit;
 use webrtc::ice_transport::ice_candidate_type::RTCIceCandidateType;
@@ -232,6 +232,25 @@ impl Drop for NewStreamHandoff {
                 stream.close_if_abandoned();
             }
         }
+    }
+}
+
+pub struct WebRTCFeedback(Arc<DetachedDataChannel>);
+
+impl WebRTCFeedback {
+    pub async fn send(&self, value: u64) -> ResultType<()> {
+        if self.0.buffered_amount() == 0 {
+            self.0.write(&Bytes::copy_from_slice(&value.to_be_bytes())).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn receive(&self) -> ResultType<u64> {
+        let mut bytes = [0; 8];
+        if self.0.read(&mut bytes).await? != bytes.len() {
+            return Err(Error::new(ErrorKind::InvalidData, "Invalid WebRTC feedback value").into());
+        }
+        Ok(u64::from_be_bytes(bytes))
     }
 }
 
@@ -1123,6 +1142,30 @@ impl WebRTCStream {
     #[inline]
     pub fn take_local_ice_rx(&self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.local_ice_rx.lock().ok().and_then(|mut rx| rx.take())
+    }
+
+    pub async fn open_feedback_channel(
+        &mut self,
+        label: &str,
+        id: u16,
+    ) -> ResultType<WebRTCFeedback> {
+        if !self.is_secured() {
+            return Err(Error::new(ErrorKind::PermissionDenied, "WebRTC peer is not verified").into());
+        }
+        self.wait_for_connect_result().await?;
+        let channel = self
+            .pc
+            .create_data_channel(
+                label,
+                Some(RTCDataChannelInit {
+                    negotiated: Some(id),
+                    ordered: Some(false),
+                    max_retransmits: Some(0),
+                    ..Default::default()
+                }),
+            )
+            .await?;
+        Ok(WebRTCFeedback(channel.detach().await?))
     }
 
     #[inline]
